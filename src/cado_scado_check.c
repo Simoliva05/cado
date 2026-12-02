@@ -111,14 +111,23 @@ static int copy_and_check_digest(const char *path, char *digest, char *newpath) 
 			if (close(gc_pipe[0]) || close(gp_pipe[1]) || setsid() < 0 || signal(SIGPIPE, SIG_IGN) == SIG_ERR)
 				exit(-1);
 
+			gid_t savegid = getegid();
+			if (setegid(getgid()) < 0) {
+				perror("copytemp setegid to real gid");
+				exit(-1);
+			}
 			if (copytemp_digest(path, newpath, newdigest) < 0) {
 				perror("copytemp_hash");
+				exit(-1);
+			}
+			if (setegid(savegid) < 0) {
+				perror("copytemp restore setegid");
 				exit(-1);
 			}
 
 			//debug only
 			//printf("GS %s\n%s\n%s\n", newpath,digest,newdigest);
-			if (chmod(newpath, 00611) < 0)
+			if (chmod(newpath, 00610) < 0)
 				goto end;
 
 			if (strcmp(digest,newdigest) == 0) {
@@ -190,14 +199,17 @@ uint64_t cado_scado_check(const char *username, const char *exe_path, char *new_
 		return 0;
 	}
 
-	raise_cap_dac_read_search();
+	uid_t saveuid = geteuid();
+	if (seteuid(getuid()))
+		return 0;
 	rv = scado_path_getinfo(scado_file, exe_path, &capset, digest);
-	lower_cap_dac_read_search();
+	if (seteuid(saveuid))
+		return 0;
 
 	/* default value: do not run a copy, directly run the command */
 	*new_path = 0;
 	if (rv <= 0) {
-		/* error: no capabilities canbe granted */
+		/* error: no capabilities can be granted */
 		if (rv < 0)
 			perror("error opening scado file");
 		return 0;
